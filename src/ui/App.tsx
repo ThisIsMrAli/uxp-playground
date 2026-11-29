@@ -404,13 +404,14 @@ export function App() {
     setBuild(b);
     buildScenario.current = scenario;
     setReady(false);
-    const sys: LogEntry[] = b.compileErrors.map((e) => ({ kind: 'error', level: 'error', text: e.message, file: e.file, line: e.line, time: Date.now() }));
+    const sys: LogEntry[] = [];
     if (!b.entryHtml && !b.headless) sys.push({ kind: 'system', level: 'warn', text: 'No plugin entry file to show. Check "main" in manifest.json.', file: 'manifest.json', time: Date.now() });
     // Missing scripts are reported by the runtime when the panel tries to load them; list the rest here.
     for (const m of b.missing.filter((x) => !/\.(js|jsx|ts|tsx|mjs|cjs)$/i.test(x))) sys.push({ kind: 'system', level: 'warn', text: `${m} is referenced by ${b.entryHtml} but is not in the project.`, file: b.entryHtml || undefined, time: Date.now() });
     setLogs(sys);
     setEntrypoints({ panels: [], commands: [], menus: {} });
-    setMissingPackages(b.unresolvedPackages);
+    // The frame reports missing dependencies when its code asks for them.
+    setMissingPackages([]);
     setRunId((r) => r + 1);
   }, [project, say, scenario]);
 
@@ -899,7 +900,7 @@ export function App() {
           <div className="banner-main">
             <Icon name="alert" size={14} />
             <span>
-              Modules unavailable in the browser preview: <code>{missingPackages.join(', ')}</code>. Import the built plugin folder if your project uses an npm bundler.
+              The panel requested modules the browser preview cannot load: <code>{missingPackages.join(', ')}</code>. For npm packages, run your project's build locally and import the folder containing the built plugin and its manifest. Node-only modules need a separate runtime.
             </span>
           </div>
         </div>

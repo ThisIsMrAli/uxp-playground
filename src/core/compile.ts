@@ -30,7 +30,9 @@ export function compileModule(path: string, code: string): CompiledModule {
   if (!/\.ts$/i.test(path)) transforms.push('jsx');
   transforms.push('imports');
   try {
-    const out = transform(code, { transforms, jsxRuntime: 'automatic', production: true, filePath: path });
+    // Preserve modern JavaScript. Sucrase's optional lowering pass can generate
+    // invalid code from already-built bundles with complex expressions.
+    const out = transform(code, { transforms, disableESTransforms: true, jsxRuntime: 'automatic', production: true, filePath: path });
     return { kind: 'js', code: out.code };
   } catch (e: any) {
     const msg = String(e && e.message ? e.message : e);

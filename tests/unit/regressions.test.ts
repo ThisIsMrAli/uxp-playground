@@ -38,6 +38,24 @@ const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const html = (body = '', head = '<script src="index.js"></script>') => `<!DOCTYPE html><html><head>${head}</head><body>${body}</body></html>`;
 
 describe('real-plugin regressions', () => {
+  it('runs a built panel alongside npm source and reports only modules requested at runtime', () => {
+    const r = run(plugin({
+      'index.html': html('<div id="panel"></div>'),
+      'index.js': 'import settings from "./settings.json";\n' +
+        'document.getElementById("panel").textContent = settings?.label ?? process.env.NODE_ENV;\n' +
+        'window.loadExtra = () => require("extra-package/subpath");',
+      'settings.json': '{}',
+      'vite.config.ts': 'import { defineConfig } from "vite";\nexport default defineConfig({});',
+      'src/legacy.jsx': 'const x = <div>;'
+    }));
+    expect(r.win.document.getElementById('panel').textContent).toBe('production');
+    expect(r.build.modules['index.js'].code).toContain('?.label');
+    expect(r.errors()).toEqual([]);
+    expect(r.of('missing-package')).toEqual([]);
+    expect(() => r.win.loadExtra()).toThrow(/Cannot find module "extra-package\/subpath"/);
+    expect(r.of('missing-package')).toEqual([{ name: 'extra-package', from: 'index.js' }]);
+  });
+
   it('scripts in <head> can query body elements (Adobe hello-world-panel, layer-creation, vanilla, oauth…)', async () => {
     const r = run(plugin({ 'index.html': html('<sp-button id="btn">Go</sp-button>'), 'index.js': 'document.getElementById("btn").addEventListener("click", () => { window.clicked = true; });' }));
     await tick();
@@ -227,13 +245,14 @@ describe('real-plugin regressions', () => {
     expect(r.errors().join('\n')).toMatch(/top-level await is a syntax error there too/);
   });
 
-  it('reports a syntax error once, at build time, with its line (forum 2317)', async () => {
+  it('reports a compile error once when the panel loads the script, with its line (forum 2317)', async () => {
     const r = run(plugin({ 'index.html': html(), 'index.js': `import x from './y';\nconst a = {b: 1 c: 2};` }));
     await tick();
     expect(r.build.compileErrors).toHaveLength(1);
     expect(r.build.compileErrors[0].line).toBe(2);
     expect(r.build.compileErrors[0].message).not.toMatch(/^Error transforming/);
-    expect(r.errors()).toEqual([]);
+    r.win.__pg.run('index.js');
+    expect(r.of('error')).toEqual([{ file: 'index.js', line: 2, message: r.build.compileErrors[0].message }]);
   });
 
   it('describes non-Error rejections such as failed XHRs (Adobe oauth-workflow-sample)', async () => {

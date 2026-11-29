@@ -28,8 +28,6 @@ export interface PreviewBuild {
   headless: boolean;
   /** Files referenced by the entry HTML that are not in the project. */
   missing: string[];
-  /** Bare module names required by the code that the playground cannot provide. */
-  unresolvedPackages: string[];
 }
 
 export const PLAYGROUND_BUILTINS: string[] = [...HOSTS.map(({ module }) => module), 'uxp', 'os', 'fs', 'react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime'];
@@ -75,7 +73,6 @@ export function buildPreview(p: Project, assets: RuntimeAssets, scenario: Previe
   const manifest = parseManifest(p.files['manifest.json']).value;
   const modules: Record<string, PreviewModule> = {};
   const compileErrors: PreviewBuild['compileErrors'] = [];
-  const unresolved = new Set<string>();
   let needsReact = false;
   for (const [path, code] of Object.entries(p.files)) {
     if (path === 'manifest.json' || /\.d\.ts$/i.test(path)) continue;
@@ -96,10 +93,6 @@ export function buildPreview(p: Project, assets: RuntimeAssets, scenario: Previe
     modules[path] = c;
     if (c.error) compileErrors.push({ file: path, message: c.error.replace(/^Error transforming [^:]+: /, ''), line: c.errorLine ?? 1, column: c.errorColumn ?? 1 });
     if (usesReact(c.code)) needsReact = true;
-    for (const m of c.code.matchAll(/\brequire\(\s*['"]([^'"./][^'"]*)['"]\s*\)/g)) {
-      const name = m[1].replace(/^adobe:/, '');
-      if (!PLAYGROUND_BUILTINS.includes(name) && !HOST_MODULES.includes(name) && !name.startsWith('plugin:')) unresolved.add(name.startsWith('@') ? name.split('/').slice(0, 2).join('/') : name.split('/')[0]);
-    }
   }
 
   const missing: string[] = [];
@@ -199,5 +192,5 @@ ${body}
 ${tail}<script>__pg.loaded();</script>
 </body>
 </html>`;
-  return { html, modules, compileErrors, entryHtml, headless, needsReact, missing: [...new Set(missing)], unresolvedPackages: [...unresolved].sort() };
+  return { html, modules, compileErrors, entryHtml, headless, needsReact, missing: [...new Set(missing)] };
 }

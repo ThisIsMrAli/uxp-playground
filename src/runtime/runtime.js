@@ -1683,7 +1683,10 @@
     return out;
   }
   function load(path) {
-    if (cache[path]) return cache[path].exports;
+    if (cache[path]) {
+      if (cache[path].compileError) throw cache[path].compileError;
+      return cache[path].exports;
+    }
     var mod = BOOT.modules[path];
     var m = { exports: {}, id: path, filename: path, loaded: false };
     cache[path] = m;
@@ -1696,7 +1699,14 @@
       m.exports = {}; return m.exports;
     }
     if (mod.kind === 'asset') { m.exports = mod.code; return m.exports; }
-    if (mod.error) { delete cache[path]; var ce = new SyntaxError(path + ': ' + mod.error); ce.pgCompile = true; ce.pgFile = path; throw ce; }
+    if (mod.error) {
+      var ce = new SyntaxError(path + ': ' + mod.error);
+      m.compileError = ce;
+      ce.pgCompile = true;
+      ce.pgFile = path;
+      post('error', { message: mod.error.replace(/^Error transforming [^:]+: /, ''), file: path, line: mod.errorLine });
+      throw ce;
+    }
     var dir = path.split('/').slice(0, -1).join('/');
     var fn;
     try {
@@ -1706,12 +1716,15 @@
     m.loaded = true;
     return m.exports;
   }
+  // Some browser library builds leave this flag in place (for example, bundled
+  // React in Vite library mode). Provide the flag without exposing Node APIs.
+  if (typeof root.process === 'undefined') root.process = { env: { NODE_ENV: 'production' } };
   root.require = makeRequire('');
   var loadedScripts = [];
   root.__pg = {
     run: function (path) {
       loadedScripts.push(path);
-      // Compile errors were already reported (with line and column) when the preview was built.
+      // load() already reports a compile error when the faulty script is first requested.
       try { load(path); } catch (e) { if (!(e && e.pgCompile)) post('error', { message: e && e.message ? e.message : String(e), stack: e && e.stack, file: (e && e.pgFile) || path }); }
     },
     missing: function (from, path) {

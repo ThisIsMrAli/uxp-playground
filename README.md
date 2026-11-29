@@ -69,6 +69,8 @@ The pinned browser bundle in `vendor/uxp-lint` makes local and deployed lint res
 
 The hosted playground supports editing, browser previews, imports, sharing, and ZIP export online. Running a plugin inside an Adobe app uses the desktop app and UDT. [Adobe’s UXP Developer Tool guide](https://developer.adobe.com/uxp/guides/how-to/udt-deep-dive/)
 
+For projects that use npm packages, run the project's own build in your local terminal or editor. Import the folder with the UXP `manifest.json` and the files it loads. The browser playground does not run npm or read `node_modules`. Dependencies that rely on Node APIs need their own runtime.
+
 ### Sync while you edit
 
 In a desktop browser with folder access, open **Run in host** and choose **Choose folder and sync**. Select an empty folder. Add the generated `manifest.json` to UDT once and select **Load & Watch**. Use **Sync now** after an edit or enable automatic sync for the current session. When the manifest changes, unload and load the plugin again in UDT. ZIP export remains available in any supported browser. [Adobe’s Load & Watch workflow](https://developer.adobe.com/uxp/guides/how-to/udt-deep-dive/plugin-workflows)
