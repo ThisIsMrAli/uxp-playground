@@ -97,8 +97,8 @@ export function Preview({ html, project, manifest, size, onLog, onEntrypoints, o
   const resizeStart = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
 
   return (
-    <div className="panel-stage" data-theme={project.theme}>
-      <div className="panel-chrome" style={{ width: size.width }} data-testid="panel-chrome">
+    <div className="panel-stage" data-theme={project.theme} data-host={project.target.app}>
+      <div className="panel-chrome" data-testid="panel-chrome">
         <div className="panel-tab">
           {icon ? <img className="panel-icon" src={icon} alt="" width={16} height={16} /> : <span className="panel-icon placeholder" />}
           <span className="panel-title" data-testid="panel-title">{title}</span>

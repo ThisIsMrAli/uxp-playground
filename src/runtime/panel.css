@@ -18,6 +18,9 @@
 html, body { margin: 0; padding: 0; background: var(--uxp-host-background-color); color: var(--uxp-host-text-color);
   font-family: "Adobe Clean", "Segoe UI", system-ui, -apple-system, sans-serif; font-size: var(--uxp-host-font-size); }
 body { padding: 8px; box-sizing: border-box; min-height: 100vh; }
+/* Keep Premiere's 16px rem scale separate from the simulated body text size. */
+html:where([data-host="premierepro"]) { font-size: 16px; }
+:where(html[data-host="premierepro"]) body { padding: 0; }
 sp-heading { display: block; font-weight: 700; color: var(--pg-fg-strong); font-size: 18px; margin: 4px 0 8px; }
 sp-heading[size="XXS"] { font-size: 12px; } sp-heading[size="XS"] { font-size: 14px; } sp-heading[size="S"] { font-size: 16px; }
 sp-heading[size="L"] { font-size: 22px; } sp-heading[size="XL"] { font-size: 26px; }

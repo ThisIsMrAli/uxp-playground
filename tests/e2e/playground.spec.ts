@@ -126,6 +126,25 @@ test('theme and size selectors restyle the panel', async ({ page }) => {
   await expect(frame(page).locator('html')).toHaveAttribute('data-theme', 'darkest');
 });
 
+test('Premiere preview keeps its panel width and rem scale in a narrow workbench', async ({ page }) => {
+  await fresh(page, '#template=premiere-markers');
+  await page.evaluate(() => {
+    const api = (window as any).uxpPlayground;
+    const project = api.getProject();
+    api.setProject({ ...project, size: { width: 640, height: 800 }, files: {
+      'manifest.json': project.files['manifest.json'],
+      'index.html': '<div id="card" style="width: 28rem; height: 12px">Prompt card</div>'
+    } });
+  });
+  const card = frame(page).locator('#card');
+  await expect(card).toHaveCSS('width', '448px');
+  expect(await card.evaluate((element) => ({
+    viewportWidth: document.documentElement.clientWidth,
+    left: element.getBoundingClientRect().left
+  }))).toEqual({ viewportWidth: 640, left: 0 });
+  expect((await page.getByTestId('preview-col').boundingBox())!.width).toBeLessThan(640);
+});
+
 test('share link round-trips the project', async ({ page, context }) => {
   await fresh(page);
   await typeOver(page, 'index.html', 'Hello UXP', 'Shared heading');
