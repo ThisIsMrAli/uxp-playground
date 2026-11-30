@@ -38,6 +38,13 @@ function jsonForScript(v: unknown): string {
   return JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
 
+function documentAttributes(el: HTMLElement, excluded: string[] = []): string {
+  return Array.from(el.attributes)
+    .filter(({ name }) => !excluded.includes(name))
+    .map(({ name, value }) => ` ${name}="${escapeAttr(value)}"`)
+    .join('');
+}
+
 function escapeAttr(s: string) {
   return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
@@ -66,6 +73,86 @@ function assetUrl(files: Record<string, string>, path: string): string | null {
   if (isBinaryContent(v)) return v;
   if (/\.svg$/i.test(path)) return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(v);
   return null;
+}
+
+function inlineDocumentAssets(doc: Document, pathName: string, files: Record<string, string>, missing: string[] = []) {
+  doc.querySelectorAll('link[rel="stylesheet"][href]').forEach((link) => {
+    const href = link.getAttribute('href') || '';
+    const path = resolveRelative(pathName, href);
+    if (!path) return; // remote stylesheet: leave it
+    const style = doc.createElement('style');
+    style.setAttribute('data-pg-file', path);
+    if (link.hasAttribute('media')) style.media = link.getAttribute('media') || '';
+    if (files[path] == null) missing.push(path);
+    style.textContent = files[path] != null ? inlineCssUrls(path, files[path], files) : `/* ${path} not found in project */`;
+    link.replaceWith(style);
+  });
+  doc.querySelectorAll('style').forEach((s) => {
+    if (!s.hasAttribute('data-pg-file') && s.textContent) s.textContent = inlineCssUrls(pathName, s.textContent, files);
+  });
+  doc.querySelectorAll('[src]').forEach((el) => {
+    if (el.tagName === 'SCRIPT') return;
+    const path = resolveRelative(pathName, el.getAttribute('src') || '');
+    if (!path) return;
+    const url = assetUrl(files, path);
+    if (url) el.setAttribute('src', url);
+    else if (files[path] == null) missing.push(path);
+  });
+  doc.querySelectorAll('[style*="url("]').forEach((el) => {
+    el.setAttribute('style', inlineCssUrls(pathName, el.getAttribute('style') || '', files));
+  });
+}
+
+function localWebviewPages(files: Record<string, string>, entryHtml: string | null, manifest: any) {
+  const permissions = manifest?.requiredPermissions?.webview;
+  if (permissions?.allow !== 'yes' || permissions.allowLocalRendering !== 'yes') return {};
+  const allowMessages = ['localOnly', 'localAndRemote'].includes(permissions.enableMessageBridge);
+  const domains = Array.isArray(permissions.domains) ? permissions.domains.filter((domain: unknown) =>
+    typeof domain === 'string' && /^https?:\/\/[\w.*:-]+$/.test(domain)) : [];
+  const remote = domains.join(' ');
+  return Object.fromEntries(Object.entries(files).filter(([path]) => path !== entryHtml && /\.html?$/i.test(path)).map(([path, html]) => {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    inlineDocumentAssets(doc, path, files);
+    for (const script of doc.querySelectorAll('script[src]')) {
+      const src = resolveRelative(path, script.getAttribute('src') || '');
+      if (!src || !Object.hasOwn(files, src)) continue;
+      script.removeAttribute('src');
+      script.textContent = files[src].replace(/<\/script/gi, '<\\/script');
+    }
+    // A nested frame has its own JS realm. Restrict its network explicitly.
+    const policy = doc.createElement('meta');
+    policy.httpEquiv = 'Content-Security-Policy';
+    policy.content = `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${remote}; style-src 'unsafe-inline' ${remote}; img-src data: blob: ${remote}; font-src data: ${remote}; connect-src ${remote || "'none'"}; media-src data: blob: ${remote}`;
+    const base = path.slice(0, path.lastIndexOf('/') + 1);
+    const images = Object.fromEntries(Object.keys(files).filter((key) => key.startsWith(base)).flatMap((key) => {
+      const url = assetUrl(files, key);
+      return url && /^data:image\//.test(url) ? [[key.slice(base.length), url]] : [];
+    }));
+    const setup = doc.createElement('script');
+    setup.textContent = `
+      ${allowMessages ? "window.uxpHost = { postMessage: function (data) { parent.postMessage(data, '*'); } };" : ''}
+      (function (images) {
+        function rewrite(image) {
+          const value = image.getAttribute('src');
+          if (!value || /^(?:[a-z][a-z0-9+.-]*:|\\/\\/)/i.test(value)) return;
+          const path = new URL(value, 'https://plugin.invalid/').pathname.slice(1);
+          if (Object.hasOwn(images, path)) image.setAttribute('src', images[path]);
+        }
+        new MutationObserver((changes) => {
+          for (const change of changes) {
+            if (change.type === 'attributes' && change.target.matches('img')) rewrite(change.target);
+            for (const node of change.addedNodes) {
+              if (node.nodeType !== 1) continue;
+              if (node.matches('img')) rewrite(node);
+              node.querySelectorAll('img[src]').forEach(rewrite);
+            }
+          }
+        }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] });
+      })(${jsonForScript(images)});
+    `;
+    doc.head.prepend(policy, setup);
+    return [path, '<!doctype html>' + doc.documentElement.outerHTML];
+  }));
 }
 
 /** Turns the project into one srcdoc HTML string for the sandboxed preview iframe. */
@@ -100,38 +187,18 @@ export function buildPreview(p: Project, assets: RuntimeAssets, scenario: Previe
   let head = '';
   let body = '';
   let htmlAttrs = '';
+  let bodyAttrs = '';
   let tail = '';
   let headless = false;
   if (entryHtml) {
     const doc = new DOMParser().parseFromString(p.files[entryHtml], 'text/html');
-    doc.querySelectorAll('link[rel="stylesheet"][href]').forEach((link) => {
-      const href = link.getAttribute('href') || '';
-      const path = resolveRelative(entryHtml, href);
-      if (!path) return; // remote stylesheet: leave it
-      const style = doc.createElement('style');
-      style.setAttribute('data-pg-file', path);
-      if (p.files[path] == null) missing.push(path);
-      style.textContent = p.files[path] != null ? inlineCssUrls(path, p.files[path], p.files) : `/* ${path} not found in project */`;
-      link.replaceWith(style);
-    });
-    doc.querySelectorAll('style').forEach((s) => {
-      if (!s.hasAttribute('data-pg-file') && s.textContent) s.textContent = inlineCssUrls(entryHtml, s.textContent, p.files);
-    });
-    doc.querySelectorAll('[src]').forEach((el) => {
-      if (el.tagName === 'SCRIPT') return;
-      const path = resolveRelative(entryHtml, el.getAttribute('src') || '');
-      if (!path) return;
-      const url = assetUrl(p.files, path);
-      if (url) el.setAttribute('src', url);
-      else if (p.files[path] == null) missing.push(path);
-    });
-    doc.querySelectorAll('[style*="url("]').forEach((el) => {
-      el.setAttribute('style', inlineCssUrls(entryHtml, el.getAttribute('style') || '', p.files));
-    });
+    inlineDocumentAssets(doc, entryHtml, p.files, missing);
     // UXP runs panel scripts after the document is parsed (Adobe's own samples put <script src> in <head>
     // and query body elements at top level), so scripts are moved to the end of <body> in document order.
     const scripts = Array.from(doc.querySelectorAll('script'));
     for (const s of scripts) {
+      const type = (s.getAttribute('type') || '').trim();
+      if (type && !/^(?:module|(?:text|application)\/(?:java|ecma)script)$/i.test(type)) continue;
       const srcAttr = s.getAttribute('src');
       s.remove();
       if (srcAttr == null) {
@@ -139,7 +206,6 @@ export function buildPreview(p: Project, assets: RuntimeAssets, scenario: Previe
         continue;
       }
       if (/^(https?:)?\/\//i.test(srcAttr)) {
-        const type = s.getAttribute('type');
         tail += `<script src="${escapeAttr(srcAttr)}"${type ? ` type="${escapeAttr(type)}"` : ''}${s.hasAttribute('crossorigin') ? ' crossorigin' : ''}></script>\n`;
         continue;
       }
@@ -154,8 +220,8 @@ export function buildPreview(p: Project, assets: RuntimeAssets, scenario: Previe
     doc.querySelectorAll('title').forEach((t) => t.remove());
     head = doc.head.innerHTML;
     body = doc.body.innerHTML;
-    const bodyAttrs = Array.from(doc.body.attributes).map((a) => `${a.name}="${escapeAttr(a.value)}"`).join(' ');
-    htmlAttrs = bodyAttrs;
+    htmlAttrs = documentAttributes(doc.documentElement, ['data-theme', 'data-host']);
+    bodyAttrs = documentAttributes(doc.body);
   } else if (manifest && typeof manifest.main === 'string' && modules[manifest.main.replace(/^\.\//, '')]) {
     headless = true;
     body = `<div class="pg-headless" role="note"><strong>Headless plugin</strong><span>manifest.json "main" is ${escapeAttr(manifest.main)}, so there is no panel UI. Run its commands from the toolbar above; output appears in the Console and Host calls tabs.</span></div>`;
@@ -175,11 +241,12 @@ export function buildPreview(p: Project, assets: RuntimeAssets, scenario: Previe
     shimCss: assets.shimCss,
     vendor: needsReact ? assets.vendor : null,
     psApi: assets.psApi ?? null,
-    entryHtml
+    entryHtml,
+    webviews: localWebviewPages(p.files, entryHtml, manifest)
   };
 
   const html = `<!DOCTYPE html>
-<html data-theme="${escapeAttr(p.theme)}" data-host="${escapeAttr(p.target.app)}">
+<html data-theme="${escapeAttr(p.theme)}" data-host="${escapeAttr(p.target.app)}"${htmlAttrs}>
 <head>
 <meta charset="utf-8">
 <style id="pg-panel-css">${assets.panelCss}</style>
@@ -187,8 +254,9 @@ export function buildPreview(p: Project, assets: RuntimeAssets, scenario: Previe
 <script>${assets.runtime.replace(/<\/script/gi, '<\\/script')}</script>
 ${head}
 </head>
-<body ${htmlAttrs}>
+<body${bodyAttrs}>
 ${body}
+<script>__pg.prepareWebviews();</script>
 ${tail}<script>__pg.loaded();</script>
 </body>
 </html>`;

@@ -1332,7 +1332,13 @@
       onUpdated: { addListener: function (cb) { themeListeners.push(cb); }, removeListener: function (cb) { themeListeners = themeListeners.filter(function (x) { return x !== cb; }); } }
     };
     try { Object.defineProperty(document, 'theme', { value: theme, configurable: true }); } catch (e) { /* ignore */ }
-    root.__pgSetTheme = function (t) { currentTheme = t; document.documentElement.setAttribute('data-theme', t); themeListeners.forEach(function (cb) { try { cb(t); } catch (e) { console.error(e); } }); };
+    root.__pgSetTheme = function (t) {
+      if (currentTheme === t) return;
+      currentTheme = t;
+      document.documentElement.setAttribute('data-theme', t);
+      themeListeners.forEach(function (cb) { try { cb(t); } catch (e) { console.error(e); } });
+      document.dispatchEvent(new CustomEvent('uxpthemechange', { detail: t }));
+    };
   }
   if (typeof HTMLDialogElement !== 'undefined') {
     HTMLDialogElement.prototype.uxpShowModal = function (opts) {
@@ -1428,11 +1434,15 @@
       return { apply: apply };
     });
   }
+  var premiereItemId = 0;
+  function premiereItem(name, type) {
+    var id = 'mock-project-item-' + ++premiereItemId;
+    return { type: type, name: name, getId: function () { return id; } };
+  }
   function premiereBin(name, items) {
     var children = items || [];
     return {
-      type: premiereTypes.BIN,
-      name: name,
+      ...premiereItem(name, premiereTypes.BIN),
       getItems: function () { return Promise.resolve(premiereRead('FolderItem.getItems', children.slice())); },
       createBinAction: function (binName) {
         return premiereAction('FolderItem.createBinAction', [binName], function () {
@@ -1452,29 +1462,60 @@
   }
   function premiereClip(name) {
     return {
-      type: premiereTypes.CLIP, name: name,
-      getId: function () { return name; },
+      ...premiereItem(name, premiereTypes.CLIP),
       isSequence: function () { return Promise.resolve(false); },
       getMediaFilePath: function () { return Promise.resolve(premiereRead('ClipProjectItem.getMediaFilePath', '/mock-media/' + name)); }
     };
   }
   var premiereRoot = premiereBin('Project', [
-    premiereBin('Footage'), premiereBin('Audio'), { type: premiereTypes.SEQUENCE, name: 'Sequence 01' },
+    premiereBin('Footage'), premiereBin('Audio'), premiereItem('Sequence 01', premiereTypes.SEQUENCE),
     premiereClip('Interview.mov'), premiereClip('Room tone.wav'), premiereClip('Title still.png')
   ]);
   var premiereMarkers = premiereEmpty ? [] : [
     premiereMarker('Opening', 0, 'Start with the wide shot'),
     premiereMarker('Review cut', 23.5, 'Check the music, then confirm "approved"')
   ];
+  function premiereTimelineClip(name, start, end, selected) {
+    return {
+      getName: function () { return Promise.resolve(name); },
+      getStartTime: function () { return Promise.resolve({ seconds: start }); },
+      getEndTime: function () { return Promise.resolve({ seconds: end }); },
+      getIsSelected: function () { return Promise.resolve(selected); }
+    };
+  }
+  var premiereVideoClips = premiereEmpty ? [] : [premiereTimelineClip('Interview.mov', 0, 62.5, true)];
+  var premiereAudioClips = premiereEmpty ? [] : [premiereTimelineClip('Room tone.wav', 0, 62.5, false)];
+  var premiereTrackItemType = { CLIP: 1, TRANSITION: 2 };
+  function premiereTrack(index, count, clips, method) {
+    var track = index >= 0 && index < count ? {
+      getTrackItems: function (type) {
+        return premiereRead(method + '.getTrackItems',
+          index === 0 && type === premiereTrackItemType.CLIP ? clips.slice() : []);
+      }
+    } : null;
+    return Promise.resolve(premiereRead(method, track));
+  }
   var premiereSequence = {
     name: 'Sequence 01',
+    guid: 'uxp-playground-sequence-01',
+    getVideoTrack: function (index) { return premiereTrack(index, 3, premiereVideoClips, 'Sequence.getVideoTrack'); },
+    getAudioTrack: function (index) { return premiereTrack(index, 4, premiereAudioClips, 'Sequence.getAudioTrack'); },
+    getSettings: function () {
+      return Promise.resolve(premiereRead('Sequence.getSettings', {
+        getVideoFrameRect: function () { return Promise.resolve({ left: 0, top: 0, width: 1920, height: 1080 }); }
+      }));
+    },
+    getPlayerPosition: function () {
+      return Promise.resolve(premiereRead('Sequence.getPlayerPosition', { seconds: premiereEmpty ? 0 : 23.5 }));
+    },
     getVideoTrackCount: function () { return premiereRead('Sequence.getVideoTrackCount', 3); },
     getAudioTrackCount: function () { return premiereRead('Sequence.getAudioTrackCount', 4); },
     getEndTime: function () { return Promise.resolve(premiereRead('Sequence.getEndTime', { seconds: premiereEmpty ? 0 : 62.5 })); }
   };
-  var premiereSocialSequence = { ...premiereSequence, name: 'Social cut' };
+  var premiereSocialSequence = { ...premiereSequence, name: 'Social cut', guid: 'uxp-playground-social-cut' };
   var premiereMarkerLists = new WeakMap([[premiereSequence, premiereMarkers]]);
   var premierepro = {
+    Constants: { TrackItemType: premiereTrackItemType },
     ProjectItem: { TYPE_BIN: premiereTypes.BIN, TYPE_CLIP: premiereTypes.CLIP },
     ClipProjectItem: { cast: function (item) { return item.type === premiereTypes.CLIP ? item : null; } },
     FolderItem: { cast: function (item) { return item.type === premiereTypes.BIN ? item : null; } },
@@ -1720,8 +1761,84 @@
   // React in Vite library mode). Provide the flag without exposing Node APIs.
   if (typeof root.process === 'undefined') root.process = { env: { NODE_ENV: 'production' } };
   root.require = makeRequire('');
+  // Local UXP WebViews run ordinary web code in a separate, opaque-origin frame.
+  var webviewDocuments = BOOT.webviews || {};
+  var webviewFrames = new Map();
+  var webviewReady = new WeakSet();
+  var webviewMessages = new WeakMap();
+  var webviewPermission = perms.webview || {};
+  var webviewBridge = ['localOnly', 'localAndRemote'].includes(webviewPermission.enableMessageBridge);
+  function prepareWebview(view) {
+    if (webviewFrames.has(view)) return view;
+    var frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+    frame.title = 'Plugin webview';
+    frame.style.cssText = 'display:block;width:100%;height:100%;border:0';
+    webviewFrames.set(view, frame);
+    webviewMessages.set(view, []);
+    view.postMessage = function (data, origin) {
+      if (!webviewBridge || (origin && origin !== '*' && origin !== view.src)) return;
+      if (webviewReady.has(view)) frame.contentWindow.postMessage(data, '*');
+      else webviewMessages.get(view).push(data);
+    };
+    Object.defineProperty(view, 'src', {
+      get: function () { return view.getAttribute('src') || ''; },
+      set: function (value) { view.setAttribute('src', value); }
+    });
+    var current;
+    function navigate() {
+      if (view.src === current) return;
+      if (current) webviewMessages.get(view).length = 0;
+      current = view.src;
+      webviewReady.delete(view);
+      var path = /^(?:https?:|\/\/)/i.test(current) ? null : normalize(BOOT.entryHtml, current.replace(/[?#].*$/, ''));
+      if (/^plugin:\//i.test(current) || current.charAt(0) === '/') {
+        path = normalize('', current.replace(/^plugin:/i, '').replace(/[?#].*$/, ''));
+      }
+      if (path && Object.prototype.hasOwnProperty.call(webviewDocuments, path)) {
+        frame.srcdoc = webviewDocuments[path];
+      } else if (current) {
+        frame.srcdoc = '<!doctype html><p>WebView source unavailable in this preview.</p>';
+        note('uxp', 'WebView source unavailable: ' + current);
+      } else frame.removeAttribute('srcdoc');
+    }
+    frame.addEventListener('load', function () {
+      if (!frame.hasAttribute('srcdoc') || !frame.isConnected) return;
+      webviewReady.add(view);
+      var queued = webviewMessages.get(view).splice(0);
+      queued.forEach(function (data) { frame.contentWindow.postMessage(data, '*'); });
+      view.dispatchEvent(new Event('loadstop'));
+    });
+    new MutationObserver(navigate).observe(view, { attributes: true, attributeFilter: ['src'] });
+    navigate();
+    view.appendChild(frame);
+    return view;
+  }
+  if (webviewPermission.allow === 'yes') {
+    var createElement = document.createElement;
+    document.createElement = function (tag) {
+      var element = createElement.apply(this, arguments);
+      return String(tag).toLowerCase() === 'webview' ? prepareWebview(element) : element;
+    };
+    root.addEventListener('message', function (event) {
+      for (var pair of webviewFrames) {
+        var view = pair[0];
+        if (event.source !== pair[1].contentWindow) continue;
+        event.stopImmediatePropagation();
+        if (webviewBridge) {
+          var message = new Event('message');
+          Object.defineProperties(message, { data: { value: event.data }, origin: { value: view.src }, source: { value: view } });
+          root.dispatchEvent(message);
+        }
+        break;
+      }
+    }, true);
+  }
   var loadedScripts = [];
   root.__pg = {
+    prepareWebviews: function () {
+      if (webviewPermission.allow === 'yes') document.querySelectorAll('webview').forEach(prepareWebview);
+    },
     run: function (path) {
       loadedScripts.push(path);
       // load() already reports a compile error when the faulty script is first requested.
@@ -1731,7 +1848,10 @@
       post('error', { message: from + ' loads "' + path + '", which is not in the project.' + (/\.js$/.test(path) ? ' If a bundler (webpack) normally writes it, run the source entry instead.' : ''), file: from });
     },
     // Ready once the panel scripts have run; remote resources (CDN modules, images) can still be loading.
-    loaded: function () { post('scripts-done', { scripts: loadedScripts }); setTimeout(function () { post('ready', { url: String(location.href).slice(0, 20) }); }, 0); },
+    loaded: function () {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', finishLoading, { once: true });
+      else finishLoading();
+    },
     invokeCommand: invokeCommand,
     invokeMenu: invokeMenu,
     domainAllowed: domainAllowed,
@@ -1743,10 +1863,10 @@
   };
   root.addEventListener('message', function (e) {
     var d = e.data || {};
-    if (d.__pgParent && d.type === 'invokeCommand') invokeCommand(d.id);
-    if (d.__pgParent && d.type === 'invokeMenu') invokeMenu(d.panelId, d.menuId);
-    if (d.__pgParent && d.type === 'setTheme' && root.__pgSetTheme) root.__pgSetTheme(d.theme);
-    if (d.__pgParent && d.type === 'batchPlay') {
+    if (e.source === root.parent && d.__pgParent && d.type === 'invokeCommand') invokeCommand(d.id);
+    if (e.source === root.parent && d.__pgParent && d.type === 'invokeMenu') invokeMenu(d.panelId, d.menuId);
+    if (e.source === root.parent && d.__pgParent && d.type === 'setTheme' && root.__pgSetTheme) root.__pgSetTheme(d.theme);
+    if (e.source === root.parent && d.__pgParent && d.type === 'batchPlay') {
       var list = d.descriptors;
       photoshop.core.executeAsModal(function () { return photoshop.action.batchPlay(list, {}); }, { commandName: 'batchPlay inspector' })
         .then(function (r) { post('batchplay-result', { token: d.token, result: r }); }, function (err) { post('batchplay-result', { token: d.token, error: err && err.message ? err.message : String(err) }); });
@@ -1754,9 +1874,25 @@
   });
 
   // ---------------------------------------------------------------- Spectrum UXP widget approximations
-  if (root.customElements) {
+  function finishLoading() {
+    if (useSpectrumComponents) installSpectrumWidgets();
+    post('scripts-done', { scripts: loadedScripts });
+    setTimeout(function () { post('ready', { url: String(location.href).slice(0, 20) }); }, 0);
+  }
+  var useSpectrumComponents = BOOT.manifest && BOOT.manifest.featureFlags && BOOT.manifest.featureFlags.enableSWCSupport === true;
+  if (!useSpectrumComponents) installSpectrumWidgets();
+  function installSpectrumWidgets() {
+    if (!root.customElements) return;
     var sheet = BOOT.shimCss || '';
-    var define = function (name, cls) { if (!customElements.get(name)) customElements.define(name, cls); };
+    function define(name, Widget) {
+      if (customElements.get(name)) return;
+      customElements.define(name, class extends Widget {
+        connectedCallback() {
+          this.setAttribute('data-pg-widget', '');
+          if (super.connectedCallback) super.connectedCallback();
+        }
+      });
+    }
     var Base = function (tpl, css) {
       return class extends HTMLElement {
         constructor() {
@@ -1766,7 +1902,7 @@
         }
       };
     };
-    define('sp-button', class extends Base('<button part="button" class="btn"><slot name="icon"></slot><slot></slot></button>') {
+    define('sp-button', class extends Base('<button part="button" class="btn"><slot class="icon" name="icon"></slot><slot class="caption"></slot></button>') {
       static get observedAttributes() { return ['disabled']; }
       connectedCallback() { this.setAttribute('role', 'button'); if (!this.hasAttribute('tabindex')) this.tabIndex = 0; this.attributeChangedCallback(); }
       attributeChangedCallback() {
@@ -1776,7 +1912,7 @@
       get disabled() { return this.hasAttribute('disabled'); }
       set disabled(value) { if (value) this.setAttribute('disabled', ''); else this.removeAttribute('disabled'); }
     });
-    define('sp-action-button', class extends Base('<button part="button" class="abtn"><slot name="icon"></slot><slot></slot></button>') {
+    define('sp-action-button', class extends Base('<button part="button" class="abtn"><slot class="icon" name="icon"></slot><slot class="caption"></slot></button>') {
       static get observedAttributes() { return ['disabled']; }
       attributeChangedCallback() { this.shadowRoot.querySelector('button').disabled = this.hasAttribute('disabled'); }
     });
@@ -1793,7 +1929,7 @@
         attributeChangedCallback(n, _o, v) {
           if (n === 'value') this._f.value = v == null ? '' : v;
           else if (n === 'disabled' || n === 'readonly') this._f[n === 'readonly' ? 'readOnly' : 'disabled'] = v != null;
-          else if (n === 'type' && !multiline) this._f.type = v === 'number' ? 'number' : v === 'search' ? 'search' : 'text';
+          else if (n === 'type' && !multiline) this._f.type = v === 'number' ? 'number' : v === 'search' || v === 'password' ? v : 'text';
           else if (v == null) this._f.removeAttribute(n); else this._f.setAttribute(n, v);
         }
         get value() { return this._f.value; }

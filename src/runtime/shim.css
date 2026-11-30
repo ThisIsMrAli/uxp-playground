@@ -1,6 +1,6 @@
 :host { font: inherit; color: inherit; }
 :host([disabled]) { opacity: .45; pointer-events: none; }
-.btn { font: 700 13px/1 inherit; font-family: inherit; min-height: 28px; padding: 0 14px; border-radius: 14px; cursor: pointer;
+.btn { font-family: inherit; font-size: 13px; line-height: 1.2; font-weight: 700; min-height: 28px; padding: 0 14px; border-radius: 14px; cursor: pointer;
   border: 2px solid var(--pg-fg); background: transparent; color: var(--pg-fg); display: inline-flex; align-items: center; gap: 6px; }
 .btn:hover { background: var(--pg-hover); }
 :host(:not([variant])) .btn, :host([variant="cta"]) .btn, :host([variant="accent"]) .btn { background: var(--pg-cta); border-color: var(--pg-cta); color: #fff; }
@@ -9,11 +9,11 @@
 :host([variant="warning"]) .btn, :host([variant="negative"]) .btn { border-color: var(--pg-negative); color: var(--pg-negative); background: transparent; }
 :host([variant="overBackground"]) .btn { border-color: #fff; color: #fff; background: transparent; }
 :host([quiet]) .btn { border-color: transparent; background: transparent; color: var(--pg-fg); }
-.abtn { font: inherit; min-height: 28px; padding: 0 10px; border-radius: 4px; border: 1px solid var(--pg-field-border); background: var(--pg-field); color: var(--pg-fg); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.abtn { font: inherit; min-height: var(--pg-control-height); padding: 0 10px; border-radius: 4px; border: 1px solid var(--pg-field-border); background: var(--pg-field); color: var(--pg-fg); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 :host([quiet]) .abtn { border-color: transparent; background: transparent; }
 :host([selected]) .abtn { background: var(--pg-accent); border-color: var(--pg-accent); color: #fff; }
 .fieldwrap { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--pg-muted); }
-.field { font: 13px inherit; font-family: inherit; color: var(--pg-fg); background: var(--pg-field); border: 1px solid var(--pg-field-border); border-radius: 4px; padding: 5px 8px; min-height: 18px; width: 100%; box-sizing: border-box; outline: none; }
+.field { font-family: inherit; font-size: 13px; color: var(--pg-fg); background: var(--pg-field); border: 1px solid var(--pg-field-border); border-radius: 4px; padding: 5px 8px; min-height: var(--pg-control-height); width: 100%; box-sizing: border-box; outline: none; }
 textarea.field { min-height: 60px; resize: vertical; }
 :host([quiet]) .field { border-width: 0 0 1px; border-radius: 0; background: transparent; }
 .field:focus { border-color: var(--pg-accent); box-shadow: 0 0 0 1px var(--pg-accent); }
@@ -35,10 +35,18 @@ textarea.field { min-height: 60px; resize: vertical; }
 .track { height: 4px; background: var(--pg-track); border-radius: 2px; overflow: hidden; }
 .fill { height: 100%; width: 0; background: var(--pg-accent); }
 .picker { position: relative; display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--pg-muted); }
-.pbtn { font: 13px inherit; font-family: inherit; display: flex; justify-content: space-between; align-items: center; min-height: 28px; padding: 0 8px; border: 1px solid var(--pg-field-border); border-radius: 4px; background: var(--pg-field); color: var(--pg-fg); cursor: pointer; text-align: left; }
+.pbtn { font-family: inherit; font-size: 13px; display: flex; justify-content: space-between; align-items: center; min-height: 28px; padding: 0 8px; border: 1px solid var(--pg-field-border); border-radius: 4px; background: var(--pg-field); color: var(--pg-fg); cursor: pointer; text-align: left; }
 .pop { position: absolute; top: 100%; left: 0; right: 0; z-index: 10; margin-top: 2px; background: var(--pg-field); border: 1px solid var(--pg-field-border); border-radius: 4px; padding: 4px 0; box-shadow: 0 4px 12px rgba(0,0,0,.4); }
 .menu { padding: 2px 0; }
 .mitem { padding: 5px 12px; font-size: 13px; color: var(--pg-fg); cursor: pointer; }
 .mitem:hover { background: var(--pg-hover); }
 :host([selected]) .mitem { color: var(--pg-accent); font-weight: 700; }
 :host([disabled]) .mitem { opacity: .5; }
+
+/* Display slot content directly so empty slots don't add flex gaps. */
+.icon, .caption { display: contents; }
+::slotted([slot="icon"]) { flex: none; }
+.tog { min-height: 24px; }
+.box, .chev { flex: none; }
+.pbtn { gap: 8px; }
+.ptxt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

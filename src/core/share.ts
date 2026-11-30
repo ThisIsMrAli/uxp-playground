@@ -8,8 +8,13 @@ import { PREMIERE_SCENARIOS } from './scenarios';
 const THEMES = ['darkest', 'dark', 'medium', 'light', 'lightest'];
 /** Real plugins (Adobe's samples, GitHub plugins) have dozens to hundreds of files. */
 export const MAX_FILES = 600;
-/** Per-file cap in characters; binary files are stored as base64 data URLs. */
+/** Limits apply to stored characters, including base64 for binary files. */
 export const MAX_FILE_CHARS = 6_000_000;
+export const MAX_PROJECT_SIZE = 40 * 1024 * 1024;
+
+export function fileCharacterLimit(path: string): number {
+  return /\.(js|cjs|mjs)$/i.test(path) ? MAX_PROJECT_SIZE : MAX_FILE_CHARS;
+}
 /** Binary files above this size are left out of share links (they would make the URL huge). */
 export const SHARE_BINARY_LIMIT = 4096;
 /** Above this length some chat apps, bug trackers and browsers truncate or reject URLs. */
@@ -66,11 +71,7 @@ export function sanitizeProject(raw: any): Project | null {
     if (typeof files[name] !== 'string') continue;
     if (!validFileName(name)) continue;
     const v = files[name];
-    // Truncating a data URL corrupts it; drop oversized binaries instead.
-    if (v.length > MAX_FILE_CHARS) {
-      if (isBinaryContent(v)) continue;
-      clean[name] = v.slice(0, MAX_FILE_CHARS);
-    } else clean[name] = v;
+    if (v.length <= fileCharacterLimit(name)) clean[name] = v;
   }
   if (!Object.keys(clean).length) return null;
   const t = raw.target ?? raw.t ?? {};

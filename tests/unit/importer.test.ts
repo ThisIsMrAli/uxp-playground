@@ -103,9 +103,9 @@ describe('importTree', () => {
   });
 
   it('reports oversized source files instead of silently truncating them', () => {
-    const r = importTree({ 'manifest.json': manifest(), 'index.html': 'x', 'large.js': 'a'.repeat(6_000_001) });
-    expect(r.project.files['large.js']).toBeUndefined();
-    expect(r.report.skipped).toContainEqual({ path: 'large.js', reason: expect.stringContaining('character limit') });
+    const r = importTree({ 'manifest.json': manifest(), 'index.html': 'x', 'large.txt': 'a'.repeat(6_000_001) });
+    expect(r.project.files['large.txt']).toBeUndefined();
+    expect(r.report.skipped).toContainEqual({ path: 'large.txt', reason: expect.stringContaining('character limit') });
   });
 });
 

@@ -83,13 +83,14 @@ GitHub Actions builds and deploys the static `dist/` directory to GitHub Pages o
 
 ## What differs from real UXP
 
-- **Layout and CSS** come from Chromium, not UXP's engine. UXP lacks CSS Grid and some properties (the linter flags many of these), and fonts and metrics differ.
+- **Layout and CSS** come from the browser. The Premiere preview models several observed defaults, including block SVG layout, native text field sizing, and the absence of CSS gap in native panels. Fonts and other layout behavior can differ from UXP.
 - **Spectrum UXP widgets** are approximations. Adobe documents the real ones as native widgets, not web components.
-- Adobe recommends [Spectrum Web Components](https://developer.adobe.com/uxp/guides/explanation/fundamentals/user-interfaces/) for new production interfaces. Those are separately imported packages; the playground's widget approximations do not provide or bundle them. Build projects that use them with their normal toolchain and verify them in the host.
+- Adobe recommends [Spectrum Web Components](https://developer.adobe.com/uxp/guides/explanation/fundamentals/user-interfaces/) for new production interfaces. Build the plugin with its normal toolchain and import the compiled folder. When the manifest enables SWC, the preview gives bundled components priority and supplies its own widgets for unregistered tags.
 - **The JavaScript engine** is your browser's, so newer built-ins may work here but not in UXP. The UXP selector only changes the ECMAScript level used by the linter.
 - **Host APIs** are hand-written mocks with one sample document:
   - Most batchPlay events return `{}` and log "not simulated".
-  - There is no real history, pixel-accurate imaging (a synthetic gradient stands in for pixels), real file system, consent dialogs, WebViews, neural filters or entrypoint timeouts.
+  - There is no real history, pixel-accurate imaging (a synthetic gradient stands in for pixels), real file system, consent dialogs, neural filters or entrypoint timeouts.
+  - Local WebViews support bundled HTML, CSS, classic scripts, images, and the manifest-enabled message bridge in a sandboxed iframe. Remote WebView pages and native WebView behavior still require testing in UXP.
   - npm packages other than React are not resolved: projects that need their bundler show a banner listing the packages.
   - Premiere Pro, InDesign, Media Encoder, and After Effects provide limited sample data for their starter panels. Premiere's preview import checks files in the playground's virtual file system.
 - **Permission checks** follow Adobe's manifest v5 guide, but error messages are the playground's, except the modal-scope error, which copies Photoshop's wording.

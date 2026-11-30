@@ -4,7 +4,7 @@
  * several manifests (monorepos), binary assets, and webpack/Vite projects whose panel script is a build output.
  */
 import { decodeText, fileSize, isBinaryContent, isTextPath, resolveRelative, toDataUrl } from './files';
-import { MAX_FILE_CHARS, MAX_FILES, sanitizeProject, validFileName } from './share';
+import { fileCharacterLimit, MAX_FILES, MAX_PROJECT_SIZE, sanitizeProject, validFileName } from './share';
 import type { Project } from './types';
 import { HOSTS } from './hosts';
 import { SCRIPT_RE } from './compile';
@@ -111,7 +111,7 @@ function findSourceEntry(files: Record<string, string>): string | null {
  * and no root was chosen.
  */
 export function importTree(raw: RawFiles, opts: ImportOptions = {}): ImportResult {
-  const maxTotal = opts.maxTotalBytes ?? 40 * 1024 * 1024;
+  const maxTotal = opts.maxTotalBytes ?? MAX_PROJECT_SIZE;
   const maxBinary = opts.maxBinaryBytes ?? 3 * 1024 * 1024;
   const skipped: SkippedFile[] = [];
   const notes: string[] = [];
@@ -149,7 +149,11 @@ export function importTree(raw: RawFiles, opts: ImportOptions = {}): ImportResul
 
   const files: Record<string, string> = {};
   let total = 0;
+  const attempted = new Set<string>();
   const take = (from: string, to: string) => {
+    const key = from + '\0' + to;
+    if (attempted.has(key)) return;
+    attempted.add(key);
     if (IGNORED_DIRS.test(from) || IGNORED_FILES.test(from)) return;
     if (/\.map$/i.test(from)) return skipped.push({ path: from, reason: 'source map' });
     if (!validFileName(to)) return skipped.push({ path: from, reason: 'unsupported file name' });
@@ -167,15 +171,27 @@ export function importTree(raw: RawFiles, opts: ImportOptions = {}): ImportResul
         content = toDataUrl(from, v);
       }
     }
-    // sanitizeProject caps file length for shared state. Do not silently import
-    // a truncated source file, which would make a working plugin fail to run.
-    if (content.length > MAX_FILE_CHARS) return skipped.push({ path: from, reason: `file exceeds ${MAX_FILE_CHARS.toLocaleString()} character limit` });
+    const limit = fileCharacterLimit(to);
+    if (content.length > limit) return skipped.push({ path: from, reason: `file exceeds ${limit.toLocaleString()} character limit` });
     const size = fileSize(content);
     if (total + size > maxTotal) return skipped.push({ path: from, reason: 'project size limit reached' });
     total += size;
     files[to] = content;
   };
 
+  // Give the manifest and its entry files first claim on the import budget.
+  take(root + 'manifest.json', 'manifest.json');
+  const declaredMain = JSON.parse(files['manifest.json'] || '{}').main;
+  const main = typeof declaredMain === 'string' ? resolveRelative('manifest.json', declaredMain) : 'index.html';
+  if (main && validFileName(main)) {
+    take(root + main, main);
+    if (/\.html?$/i.test(main) && files[main]) {
+      for (const ref of scriptRefs(files[main])) {
+        const script = resolveRelative(main, ref);
+        if (script) take(root + script, script);
+      }
+    }
+  }
   for (const p of paths) if (p.startsWith(root)) take(p, p.slice(root.length));
 
   // Bundler projects keep the plugin folder (manifest, html, icons) apart from the sources (src/).
@@ -222,6 +238,7 @@ export function importTree(raw: RawFiles, opts: ImportOptions = {}): ImportResul
 
   // Panel HTML that loads a script which only exists after a build (index.js from webpack).
   let entryStub: ImportReport['entryStub'];
+  if (typeof manifest.main === 'string') manifest.main = resolveRelative('manifest.json', manifest.main) ?? manifest.main;
   const mainHtml = typeof manifest.main === 'string' && /\.html?$/i.test(manifest.main) ? manifest.main : files['index.html'] != null ? 'index.html' : null;
   // Script URLs are relative to the HTML file, not the project root. Resolving
   // them here also removes query strings and excludes remote/data URLs.
@@ -248,11 +265,14 @@ export function importTree(raw: RawFiles, opts: ImportOptions = {}): ImportResul
   if (!entryStub && (missingScripts.length || mainScriptMissing)) {
     const entry = findSourceEntry(files);
     const target = mainScriptMissing ? manifest.main : missingScripts[0];
-    if (entry && target && SCRIPT_RE.test(target)) {
+    const skippedTarget = target && skipped.some(({ path }) => path === root + target);
+    if (entry && target && !skippedTarget && SCRIPT_RE.test(target)) {
       const rel = (target.split('/').length > 1 ? '../'.repeat(target.split('/').length - 1) : './') + entry;
       files[target] = `${STUB_MARKER}\n// This project is normally built with a bundler, which writes ${target}.\n// UXP Playground added this file so the panel runs the source entry (${entry}) directly.\n// npm packages other than react/react-dom cannot be loaded without the bundler.\nrequire(${JSON.stringify(rel)});\n`;
       entryStub = { file: target, entry };
       notes.push(`Bundler project: ${target} is a build output, so the playground runs ${entry} instead.`);
+    } else if (skippedTarget) {
+      notes.push(`The compiled entry ${target} could not be imported. See the skipped files below.`);
     } else if (bundler) {
       notes.push(`Bundler project: ${missingScripts.concat(mainScriptMissing ? [manifest.main] : []).join(', ') || manifest.main} is produced by a build step that the playground cannot run.`);
     }
