@@ -54,6 +54,25 @@ export function panelIcon(manifest: any, files: Record<string, string>, theme: T
 
 export function Preview({ html, project, manifest, size, onLog, onEntrypoints, onReady, onMissingPackage, onBatchPlayResult, onResize, entrypoints, runId }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const [availableWidth, setAvailableWidth] = useState(0);
+  const [fit, setFit] = useState(true);
+  const needsFit = availableWidth > 0 && size.width + 2 > availableWidth;
+  const scale = fit && needsFit ? Math.max(1, availableWidth - 2) / size.width : 1;
+
+  useEffect(() => {
+    const surface = stage.current;
+    const viewport = surface?.parentElement;
+    if (!surface || !viewport) return;
+    const measure = () => {
+      const { paddingLeft, paddingRight } = getComputedStyle(surface);
+      setAvailableWidth(Math.max(0, viewport.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)));
+    };
+    const observer = new ResizeObserver(measure);
+    measure();
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, []);
   const cb = useRef({ onLog, onEntrypoints, onReady, onMissingPackage, onBatchPlayResult });
   cb.current = { onLog, onEntrypoints, onReady, onMissingPackage, onBatchPlayResult };
   const runRef = useRef(runId);
@@ -94,11 +113,17 @@ export function Preview({ html, project, manifest, size, onLog, onEntrypoints, o
   const title = panel ? (typeof panel.label === 'string' ? panel.label : panel.label?.default) || panel.id : (typeof manifest?.name === 'string' ? manifest.name : manifest?.name?.default) || 'Plugin';
   const icon = panelIcon(manifest, project.files, project.theme);
   const menu = panel ? entrypoints.menus[panel.id] || [] : [];
-  const resizeStart = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  const resizeStart = useRef<{ x: number; y: number; w: number; h: number; scale: number } | null>(null);
 
   return (
-    <div className="panel-stage" data-theme={project.theme} data-host={project.target.app}>
-      <div className="panel-chrome" data-testid="panel-chrome">
+    <div ref={stage} className="panel-stage" data-theme={project.theme} data-host={project.target.app}>
+      {needsFit && (
+        <div className="preview-scale">
+          <span>{size.width} × {size.height} at {Math.round(scale * 100)}%</span>
+          <button className="btn small ghost" onClick={() => setFit(!fit)}>{fit ? 'Actual size' : 'Fit to width'}</button>
+        </div>
+      )}
+      <div className="panel-chrome" data-testid="panel-chrome" style={{ width: size.width * scale + 2 }}>
         <div className="panel-tab">
           {icon ? <img className="panel-icon" src={icon} alt="" width={16} height={16} /> : <span className="panel-icon placeholder" />}
           <span className="panel-title" data-testid="panel-title">{title}</span>
@@ -127,15 +152,17 @@ export function Preview({ html, project, manifest, size, onLog, onEntrypoints, o
             </div>
           )}
         </div>
-        <iframe
-          key={runId}
-          ref={frame}
-          title="Plugin preview"
-          data-testid="preview-frame"
-          sandbox="allow-scripts allow-modals allow-forms"
-          srcDoc={html}
-          style={{ width: size.width, height: size.height }}
-        />
+        <div className="panel-viewport" style={{ height: size.height * scale }}>
+          <iframe
+            key={runId}
+            ref={frame}
+            title="Plugin preview"
+            data-testid="preview-frame"
+            sandbox="allow-scripts allow-modals allow-forms"
+            srcDoc={html}
+            style={{ width: size.width, height: size.height, transform: scale === 1 ? undefined : `scale(${scale})` }}
+          />
+        </div>
         {onResize && (
           <div
             className="panel-grip"
@@ -146,15 +173,15 @@ export function Preview({ html, project, manifest, size, onLog, onEntrypoints, o
             title="Drag to resize the panel"
             onPointerDown={(e) => {
               (e.target as HTMLElement).setPointerCapture(e.pointerId);
-              resizeStart.current = { x: e.clientX, y: e.clientY, w: size.width, h: size.height };
+              resizeStart.current = { x: e.clientX, y: e.clientY, w: size.width, h: size.height, scale };
               document.body.classList.add('resizing');
             }}
             onPointerMove={(e) => {
               const s = resizeStart.current;
               if (!s) return;
-              onResize({ width: Math.max(120, Math.round(s.w + e.clientX - s.x)), height: Math.max(80, Math.round(s.h + e.clientY - s.y)) });
+              onResize({ width: Math.max(120, Math.round(s.w + (e.clientX - s.x) / s.scale)), height: Math.max(80, Math.round(s.h + (e.clientY - s.y) / s.scale)) });
             }}
-            onPointerUp={() => {
+            onLostPointerCapture={() => {
               resizeStart.current = null;
               document.body.classList.remove('resizing');
             }}

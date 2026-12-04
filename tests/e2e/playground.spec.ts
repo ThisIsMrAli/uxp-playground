@@ -143,6 +143,47 @@ test('Premiere preview keeps its panel width and rem scale in a narrow workbench
     left: element.getBoundingClientRect().left
   }))).toEqual({ viewportWidth: 640, left: 0 });
   expect((await page.getByTestId('preview-col').boundingBox())!.width).toBeLessThan(640);
+  const panel = page.getByTestId('panel-chrome');
+  const available = (await page.getByTestId('preview-col').boundingBox())!.width;
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeLessThan(available);
+  await page.getByRole('button', { name: 'Actual size' }).click();
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(642);
+  await page.getByRole('button', { name: 'Fit to width' }).click();
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeLessThan(available);
+});
+
+test('oversized saved panes leave the editor and preview usable after resizing the window', async ({ page }) => {
+  await page.addInitScript(() => {
+    const saved = JSON.parse(localStorage.getItem('uxp-playground:ui') || '{}');
+    localStorage.setItem('uxp-playground:ui', JSON.stringify({ ...saved, sidebarWidth: 400, previewWidth: 900, bottomHeight: 620 }));
+  });
+  await page.setViewportSize({ width: 900, height: 650 });
+  await fresh(page);
+  const preview = page.getByTestId('preview-col');
+  expect((await preview.boundingBox())!.width).toBeGreaterThanOrEqual(260);
+  expect((await page.getByTestId('editor-pane').boundingBox())!.height).toBeGreaterThan(200);
+  expect(await preview.evaluate((el) => el.getBoundingClientRect().right)).toBeLessThanOrEqual(900);
+  await expect(page.getByTestId('run')).toBeInViewport();
+  await page.setViewportSize({ width: 1900, height: 1400 });
+  await expect.poll(async () => (await preview.boundingBox())!.width).toBe(900);
+});
+
+test('compact dropdowns reserve space for their chevrons and remain usable in both themes', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await fresh(page);
+  const host = page.getByTestId('host');
+  await expect(host).toHaveCSS('padding-right', '30px');
+  await expect(host).toHaveCSS('background-position', 'calc(100% - 17px) 50%, calc(100% - 12px) 50%');
+  await host.selectOption('premierepro');
+  await expect(host).toHaveValue('premierepro');
+  await page.getByTestId('app-theme').click();
+  await expect(host).toHaveCSS('padding-right', '30px');
+  await host.selectOption('PS');
+  await expect(host).toHaveValue('PS');
+  await page.getByRole('button', { name: 'Toggle files' }).click();
+  await expect(page.locator('.mobile-tabs').getByRole('button', { name: 'Files' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Toggle output panel' }).click();
+  await expect(page.locator('.mobile-tabs').getByRole('button', { name: 'Output' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('share link round-trips the project', async ({ page, context }) => {

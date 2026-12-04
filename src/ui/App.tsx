@@ -54,6 +54,7 @@ function mayUseReact(files: Record<string, string>): boolean {
 async function vendorForProject(project: Project): Promise<string | null> {
   return mayUseReact(project.files) ? loadVendor() : null;
 }
+const WORKBENCH = { editorWidth: 300, editorHeight: 220, previewMin: 260, sidebarMin: 160, outputMin: 90, chromeHeight: 72 };
 const THEMES: Theme[] = ['darkest', 'dark', 'medium', 'light', 'lightest'];
 const SIZES = [
   { id: 'manifest', label: 'Manifest size' },
@@ -150,7 +151,9 @@ export function App() {
   const [loading, setLoading] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<{ source: 'github' | 'zip'; list: string[]; retry: (root: string) => void } | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'failed' | 'off'>(EMBED ? 'off' : 'saved');
-  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 860px)').matches);
+  const [viewport, setViewport] = useState(() => ({ width: innerWidth, height: innerHeight }));
+  const narrow = viewport.width <= 860;
+  const activeFileTab = useRef<HTMLDivElement>(null);
   const [mobileView, setMobileView] = useState<MobileView>('code');
   const [dragging, setDragging] = useState(false);
   const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
@@ -351,19 +354,18 @@ export function App() {
           setRoutePending(false);
         });
     } else if (init.source === 'share link') say('Opened from a share link');
-    const mq = matchMedia('(max-width: 860px)');
     const dq = matchMedia('(prefers-color-scheme: dark)');
-    const onMq = () => setNarrow(mq.matches);
+    const onResize = () => setViewport({ width: innerWidth, height: innerHeight });
     const onDq = () => setSystemDark(dq.matches);
     // Opening a project link in this tab must also rerun the initial route loader.
     const onHash = () => { if (readHash(location.hash)) location.reload(); };
     window.addEventListener('hashchange', onHash);
-    mq.addEventListener('change', onMq);
+    window.addEventListener('resize', onResize);
     dq.addEventListener('change', onDq);
     return () => {
       lint.current?.dispose();
       window.removeEventListener('hashchange', onHash);
-      mq.removeEventListener('change', onMq);
+      window.removeEventListener('resize', onResize);
       dq.removeEventListener('change', onDq);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -372,6 +374,25 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.appTheme = appTheme;
   }, [appTheme]);
+
+  useEffect(() => {
+    const tab = activeFileTab.current;
+    const bar = tab?.parentElement;
+    if (!tab || !bar || !bar.clientWidth) return;
+    const left = tab.getBoundingClientRect().left - bar.getBoundingClientRect().left;
+    const right = left + tab.offsetWidth;
+    if (left < 0) bar.scrollLeft += left;
+    else if (right > bar.clientWidth) bar.scrollLeft += right - bar.clientWidth;
+  }, [project.active, tabs.length, narrow, mobileView, viewport.width]);
+
+  const { editorWidth, editorHeight, previewMin, sidebarMin, outputMin, chromeHeight } = WORKBENCH;
+  const sidebarMax = Math.max(sidebarMin, Math.min(420, viewport.width - editorWidth - previewMin - 2, Math.round(viewport.width * 0.3)));
+  const sidebarWidth = Math.min(sidebarMax, Math.max(sidebarMin, prefs.sidebarWidth));
+  const previewMax = Math.max(previewMin, Math.min(1100, viewport.width - editorWidth - (prefs.sidebarOpen ? sidebarWidth + 2 : 1)));
+  const previewWidth = Math.min(previewMax, Math.max(previewMin, prefs.previewWidth));
+  const workspaceHeight = viewport.height - chromeHeight - 1;
+  const outputMax = Math.max(outputMin, Math.min(700, workspaceHeight - editorHeight, Math.round(workspaceHeight * 0.5)));
+  const outputHeight = Math.min(outputMax, Math.max(outputMin, prefs.bottomHeight));
 
   // ---------------------------------------------------------------- derived
   const manifestParse = useMemo(() => parseManifest(project.files['manifest.json']), [project.files]);
@@ -575,16 +596,22 @@ export function App() {
     },
     [say]
   );
-  const toggleSidebar = useCallback(() => setPrefs({ sidebarOpen: !prefs.sidebarOpen }), [prefs.sidebarOpen, setPrefs]);
-  const toggleBottom = useCallback(() => setPrefs({ bottomOpen: !prefs.bottomOpen }), [prefs.bottomOpen, setPrefs]);
+  const toggleSidebar = useCallback(() => {
+    if (narrow) setMobileView((view) => view === 'files' ? 'code' : 'files');
+    else setPrefs({ sidebarOpen: !prefs.sidebarOpen });
+  }, [narrow, prefs.sidebarOpen, setPrefs]);
+  const toggleBottom = useCallback(() => {
+    if (narrow) setMobileView((view) => view === 'output' ? 'code' : 'output');
+    else setPrefs({ bottomOpen: !prefs.bottomOpen });
+  }, [narrow, prefs.bottomOpen, setPrefs]);
   const cycleTheme = useCallback(() => setPrefs({ appTheme: prefs.appTheme === 'system' ? (systemDark ? 'light' : 'dark') : prefs.appTheme === 'dark' ? 'light' : 'dark' }), [prefs.appTheme, systemDark, setPrefs]);
   const showBottom = useCallback(
     (t: BottomTab) => {
       setBottomTab(t);
-      if (!prefs.bottomOpen) setPrefs({ bottomOpen: true });
+      if (!narrow && !prefs.bottomOpen) setPrefs({ bottomOpen: true });
       setMobileView('output');
     },
-    [prefs.bottomOpen, setPrefs]
+    [narrow, prefs.bottomOpen, setPrefs]
   );
 
   // ---------------------------------------------------------------- drag and drop import
@@ -780,9 +807,9 @@ export function App() {
     <section className="editor-col" aria-label="Editor">
       <div className="tabbar" role="tablist" aria-label="Open files">
         {tabs.map((t) => (
-          <div key={t} className={'ftab ' + (t === project.active ? 'active' : '')} role="tab" aria-selected={t === project.active}>
+          <div key={t} ref={t === project.active ? activeFileTab : undefined} className={'ftab ' + (t === project.active ? 'active' : '')} role="tab" aria-selected={t === project.active}>
             <button className="ftab-name" onClick={() => openFile(t)} title={t} data-testid={'tab-file-' + t}>
-              {t.split('/').pop()}
+              <span>{t.split('/').pop()}</span>
               {diagnostics.some((d) => d.file === t && d.severity === 'error') && <span className="tab-dot err" aria-label="has errors" />}
             </button>
             {tabs.length > 1 && (
@@ -842,6 +869,15 @@ export function App() {
           {!SIZES.some((s) => s.id === sizeId) && <option value="custom">{sizeId.replace('x', ' × ')}</option>}
         </select>
       </label>
+      <span className="spacer" />
+      <div className="preview-run">
+        <label className="switch" title="Re-run the preview as you type">
+          <input type="checkbox" checked={autoRun} onChange={(e) => setAutoRun(e.target.checked)} data-testid="autorun" /> Live
+        </label>
+        <button className="btn primary small" onClick={rebuild} data-testid="run" title={`Run (${MOD}+Enter)`}>
+          <Icon name="play" size={12} /> Run
+        </button>
+      </div>
       {entrypoints.commands.length > 0 && (
         <div className="cmd-list" role="group" aria-label="Commands">
           {entrypoints.commands.map((c) => (
@@ -851,13 +887,6 @@ export function App() {
           ))}
         </div>
       )}
-      <span className="spacer" />
-      <label className="switch" title="Re-run the preview as you type">
-        <input type="checkbox" checked={autoRun} onChange={(e) => setAutoRun(e.target.checked)} data-testid="autorun" /> Live
-      </label>
-      <button className="btn primary small" onClick={rebuild} data-testid="run" title={`Run (${MOD}+Enter)`}>
-        <Icon name="play" size={12} /> Run
-      </button>
     </div>
   );
 
@@ -1121,7 +1150,7 @@ export function App() {
   ];
 
   return (
-    <div className={'app' + (narrow ? ' narrow' : '')} style={{ ['--sidebar-w' as any]: prefs.sidebarWidth + 'px', ['--preview-w' as any]: prefs.previewWidth + 'px', ['--bottom-h' as any]: prefs.bottomHeight + 'px' }}>
+    <div className={'app' + (narrow ? ' narrow' : '')} style={{ ['--sidebar-w' as any]: sidebarWidth + 'px', ['--preview-w' as any]: previewWidth + 'px', ['--bottom-h' as any]: outputHeight + 'px' }}>
       <a className="skip-link" href="#main-editor">Skip to editor</a>
       {header}
       {narrow ? (
@@ -1148,18 +1177,18 @@ export function App() {
           {prefs.sidebarOpen && (
             <>
               {sidebar}
-              <Splitter axis="x" value={prefs.sidebarWidth} min={160} max={420} onChange={(v) => setPrefs({ sidebarWidth: v })} label="Resize file sidebar" testId="split-sidebar" />
+              <Splitter axis="x" value={sidebarWidth} min={sidebarMin} max={sidebarMax} onChange={(v) => setPrefs({ sidebarWidth: v })} label="Resize file sidebar" testId="split-sidebar" />
             </>
           )}
           <div className="center">
             <div className="center-top">
               {editor}
-              <Splitter axis="x" value={prefs.previewWidth} min={260} max={1100} invert onChange={(v) => setPrefs({ previewWidth: v })} label="Resize preview" testId="split-preview" />
+              <Splitter axis="x" value={previewWidth} min={previewMin} max={previewMax} invert onChange={(v) => setPrefs({ previewWidth: v })} label="Resize preview" testId="split-preview" />
               {previewCol}
             </div>
             {prefs.bottomOpen && (
               <>
-                <Splitter axis="y" value={prefs.bottomHeight} min={90} max={700} invert onChange={(v) => setPrefs({ bottomHeight: v })} label="Resize output panel" testId="split-bottom" />
+                <Splitter axis="y" value={outputHeight} min={outputMin} max={outputMax} invert onChange={(v) => setPrefs({ bottomHeight: v })} label="Resize output panel" testId="split-bottom" />
                 {bottom}
               </>
             )}
