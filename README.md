@@ -2,7 +2,9 @@
 
 A browser playground for Adobe UXP plugins. Edit a plugin's files, see an **approximate** panel preview with mocked host APIs, lint it with ESLint and UXP rules, share it as a link, and download it as a plugin folder (.zip) you can load in the UXP Developer Tool (UDT).
 
-[Open UXP Playground](https://thisismrali.github.io/uxp-playground/)
+[Open UXP Playground](https://uxplugins.com/tools/uxp-playground/)
+
+The [GitHub Pages demo](https://thisismrali.github.io/uxp-playground/) remains available for existing share links and drafts saved on that domain.
 
 > The browser preview uses sample data and approximates UXP widgets, layout, and APIs. Use **Run in host** to check the panel in its Adobe app.
 
