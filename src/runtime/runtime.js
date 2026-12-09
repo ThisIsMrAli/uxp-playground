@@ -1761,84 +1761,167 @@
   // React in Vite library mode). Provide the flag without exposing Node APIs.
   if (typeof root.process === 'undefined') root.process = { env: { NODE_ENV: 'production' } };
   root.require = makeRequire('');
-  // Local UXP WebViews run ordinary web code in a separate, opaque-origin frame.
-  var webviewDocuments = BOOT.webviews || {};
-  var webviewFrames = new Map();
-  var webviewReady = new WeakSet();
-  var webviewMessages = new WeakMap();
+  // Each local WebView has an opaque browser origin and a private channel for this navigation.
+  var webviews = BOOT.webviews || {};
+  var webviewStates = new WeakMap();
+  var connectedWebviews = new Set();
   var webviewPermission = perms.webview || {};
   var webviewBridge = ['localOnly', 'localAndRemote'].includes(webviewPermission.enableMessageBridge);
+  function webviewEvent(view, type, properties) {
+    var event = new Event(type);
+    Object.assign(event, properties);
+    view.dispatchEvent(event);
+  }
+  function afterPanelScripts(callback) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', callback, { once: true });
+    else setTimeout(callback, 0);
+  }
+  function projectWebviewPath(source) {
+    var fromRoot = /^plugin:\//i.test(source) || source.charAt(0) === '/';
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(source) && !/^plugin:\//i.test(source)) return null;
+    try {
+      return normalize(fromRoot ? '' : BOOT.entryHtml, decodeURIComponent(source.replace(/^plugin:/i, '').split(/[?#]/)[0]));
+    } catch (error) { return null; }
+  }
+  function remoteWebview(source) {
+    if (!/^https?:\/\//i.test(source)) return null;
+    var url;
+    try { url = new URL(source); } catch (error) { return null; }
+    if (url.username || url.password) return null;
+    return (webviews.domains || []).some(function (rule) {
+      if (rule === url.protocol) return true;
+      var wildcard = rule.indexOf('*.') !== -1;
+      var allowed;
+      try { allowed = new URL(rule.replace('*.', '')); } catch (error) { return false; }
+      return allowed.protocol === url.protocol && allowed.port === url.port &&
+        (wildcard ? url.hostname.endsWith('.' + allowed.hostname) : url.hostname === allowed.hostname);
+    }) ? url : null;
+  }
+  function resetWebview(state) {
+    state.ready = false;
+    state.token = null;
+    if (state.port) state.port.close();
+    state.port = null;
+  }
   function prepareWebview(view) {
-    if (webviewFrames.has(view)) return view;
+    if (webviewStates.has(view)) return view;
     var frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.title = 'Plugin webview';
     frame.style.cssText = 'display:block;width:100%;height:100%;border:0';
-    webviewFrames.set(view, frame);
-    webviewMessages.set(view, []);
+    var state = { frame: frame, pending: [], current: null, ready: false, token: null, port: null };
+    webviewStates.set(view, state);
     view.postMessage = function (data, origin) {
       if (!webviewBridge || (origin && origin !== '*' && origin !== view.src)) return;
-      if (webviewReady.has(view)) frame.contentWindow.postMessage(data, '*');
-      else webviewMessages.get(view).push(data);
+      var snapshot = JSON.parse(JSON.stringify(data));
+      navigate();
+      if (state.ready && state.port) state.port.postMessage({ data: snapshot, origin: manifest.id || '' });
+      else if (state.token || !state.current) state.pending.push(snapshot);
     };
     Object.defineProperty(view, 'src', {
       get: function () { return view.getAttribute('src') || ''; },
       set: function (value) { view.setAttribute('src', value); }
     });
-    var current;
     function navigate() {
-      if (view.src === current) return;
-      if (current) webviewMessages.get(view).length = 0;
-      current = view.src;
-      webviewReady.delete(view);
-      var path = /^(?:https?:|\/\/)/i.test(current) ? null : normalize(BOOT.entryHtml, current.replace(/[?#].*$/, ''));
-      if (/^plugin:\//i.test(current) || current.charAt(0) === '/') {
-        path = normalize('', current.replace(/^plugin:/i, '').replace(/[?#].*$/, ''));
+      ['width', 'height'].forEach(function (name) {
+        var value = (view.getAttribute(name) || '').trim();
+        var property = '--pg-webview-' + name;
+        if (/^\d+(?:\.\d+)?(?:px|%|vw|vh|em|rem)?$/i.test(value)) {
+          view.style.setProperty(property, /[a-z%]$/i.test(value) ? value : value + 'px');
+        } else view.style.removeProperty(property);
+      });
+      if (view.src === state.current) return;
+      if (state.current) state.pending.length = 0;
+      state.current = view.src;
+      resetWebview(state);
+      if (!state.current) { frame.removeAttribute('srcdoc'); return; }
+      var source = state.current;
+      afterPanelScripts(function () {
+        if (source === state.current) webviewEvent(view, 'loadstart', { url: source });
+      });
+      var path = projectWebviewPath(source);
+      if (webviews.enabled && path && Object.hasOwn(webviews.pages, path)) {
+        state.token = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+        frame.srcdoc = webviews.pages[path].replace('__PG_WEBVIEW_TOKEN__', state.token);
+        return;
       }
-      if (path && Object.prototype.hasOwnProperty.call(webviewDocuments, path)) {
-        frame.srcdoc = webviewDocuments[path];
-      } else if (current) {
-        frame.srcdoc = '<!doctype html><p>WebView source unavailable in this preview.</p>';
-        note('uxp', 'WebView source unavailable: ' + current);
-      } else frame.removeAttribute('srcdoc');
+      var remote = webviews.enabled && remoteWebview(source);
+      if (remote) {
+        // Keep navigation under a WebView-specific frame policy, including redirects.
+        var safeSrc = remote.href.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+        frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; frame-src ${webviews.domains.join(' ')}">
+          <style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block}</style>
+          <iframe title="Remote WebView" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" src="${safeSrc}"></iframe>`;
+        if (webviewPermission.enableMessageBridge === 'localAndRemote') {
+          note('uxp', 'The native uxpHost bridge cannot be injected into a remote WebView in the browser preview.');
+        }
+        return;
+      }
+      var message = webviews.enabled ? 'WebView source unavailable or blocked by the manifest.' : 'Enable WebView in the plugin manifest.';
+      frame.srcdoc = '<!doctype html><p>' + message + '</p>';
+      afterPanelScripts(function () {
+        if (source !== state.current) return;
+        webviewEvent(view, 'loaderror', { url: source, code: -1, message: message });
+        note('uxp', message + ' ' + source);
+      });
     }
-    frame.addEventListener('load', function () {
-      if (!frame.hasAttribute('srcdoc') || !frame.isConnected) return;
-      webviewReady.add(view);
-      var queued = webviewMessages.get(view).splice(0);
-      queued.forEach(function (data) { frame.contentWindow.postMessage(data, '*'); });
-      view.dispatchEvent(new Event('loadstop'));
-    });
-    new MutationObserver(navigate).observe(view, { attributes: true, attributeFilter: ['src'] });
+    state.navigate = navigate;
+    new MutationObserver(navigate).observe(view, { attributes: true, attributeFilter: ['src', 'width', 'height'] });
     navigate();
     view.appendChild(frame);
     return view;
   }
-  if (webviewPermission.allow === 'yes') {
-    var createElement = document.createElement;
-    document.createElement = function (tag) {
-      var element = createElement.apply(this, arguments);
-      return String(tag).toLowerCase() === 'webview' ? prepareWebview(element) : element;
-    };
-    root.addEventListener('message', function (event) {
-      for (var pair of webviewFrames) {
-        var view = pair[0];
-        if (event.source !== pair[1].contentWindow) continue;
-        event.stopImmediatePropagation();
-        if (webviewBridge) {
-          var message = new Event('message');
-          Object.defineProperties(message, { data: { value: event.data }, origin: { value: view.src }, source: { value: view } });
-          root.dispatchEvent(message);
-        }
-        break;
-      }
-    }, true);
+
+  function syncWebviews() {
+    document.querySelectorAll('webview').forEach(function (view) {
+      prepareWebview(view);
+      connectedWebviews.add(view);
+      webviewStates.get(view).navigate();
+    });
+    connectedWebviews.forEach(function (view) {
+      if (view.isConnected) return;
+      var state = webviewStates.get(view);
+      resetWebview(state);
+      state.pending.length = 0;
+      state.current = null;
+      connectedWebviews.delete(view);
+    });
   }
+  var createElement = document.createElement;
+  document.createElement = function (tag) {
+    var element = createElement.apply(this, arguments);
+    return String(tag).toLowerCase() === 'webview' ? prepareWebview(element) : element;
+  };
+  if (webviews.enabled) new MutationObserver(syncWebviews).observe(document, { subtree: true, childList: true });
+  root.addEventListener('message', function (event) {
+    for (var view of connectedWebviews) {
+      var state = webviewStates.get(view);
+      if (event.source !== state.frame.contentWindow) continue;
+      event.stopImmediatePropagation();
+      var port = event.ports[0];
+      if (!state.token || event.data?.webviewToken !== state.token || !port || state.port) return;
+      state.port = port;
+      var source = state.current;
+      port.onmessage = function (message) {
+        if (state.port !== port || view.src !== source || !view.isConnected) return;
+        var packet = message.data || {};
+        if (packet.type === 'ready') {
+          state.ready = true;
+          state.pending.splice(0).forEach(function (data) { port.postMessage({ data: data, origin: manifest.id || '' }); });
+          webviewEvent(view, 'loadstop', { url: source });
+        } else if (packet.type === 'error' && typeof packet.data === 'string') {
+          post('error', { message: 'WebView: ' + packet.data, file: projectWebviewPath(source) });
+        } else if (packet.type === 'message' && webviewBridge) {
+          webviewEvent(root, 'message', { data: packet.data, origin: source, source: view });
+        }
+      };
+      break;
+    }
+  }, true);
   var loadedScripts = [];
   root.__pg = {
-    prepareWebviews: function () {
-      if (webviewPermission.allow === 'yes') document.querySelectorAll('webview').forEach(prepareWebview);
-    },
+    prepareWebviews: syncWebviews,
     run: function (path) {
       loadedScripts.push(path);
       // load() already reports a compile error when the faulty script is first requested.

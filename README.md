@@ -90,7 +90,8 @@ GitHub Actions builds and deploys the static `dist/` directory to GitHub Pages o
 - **Host APIs** are hand-written mocks with one sample document:
   - Most batchPlay events return `{}` and log "not simulated".
   - There is no real history, pixel-accurate imaging (a synthetic gradient stands in for pixels), real file system, consent dialogs, neural filters or entrypoint timeouts.
-  - Local WebViews support bundled HTML, CSS, classic scripts, images, and the manifest-enabled message bridge in a sandboxed iframe. Remote WebView pages and native WebView behavior still require testing in UXP.
+  - Local WebViews run bundled HTML, CSS, classic scripts, and ES module chunks in a sandboxed iframe. They can load bundled assets and JSON, use temporary browser storage, and exchange messages with the preview panel when the manifest enables the bridge.
+  - Remote WebViews can display sites allowed by the manifest that permit iframe embedding. The native remote message bridge, persistent browser storage, and pages written to `plugin-data:/` or `plugin-temp:/` require Adobe host testing.
   - npm packages other than React are not resolved: projects that need their bundler show a banner listing the packages.
   - Premiere Pro, InDesign, Media Encoder, and After Effects provide limited sample data for their starter panels. Premiere's preview import checks files in the playground's virtual file system.
 - **Permission checks** follow Adobe's manifest v5 guide, but error messages are the playground's, except the modal-scope error, which copies Photoshop's wording.

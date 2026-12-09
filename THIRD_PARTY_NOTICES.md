@@ -6,6 +6,7 @@ The built site bundles the following packages. Licenses as published on the npm 
 |---|---|---|---|
 | monaco-editor | 0.58.0 | MIT | Code editor and TypeScript/JSON/CSS/HTML language services |
 | react, react-dom | 19.3.1 | MIT | App UI; also shipped as `vendor/react-bundle.js` in exported React plugins |
+| es-module-lexer | 2.3.2 | MIT | Resolving local WebView module imports |
 | sucrase | 3.35.1 | MIT | JSX / TypeScript / ES module → CommonJS |
 | eslint-linter-browserify | 10.15.0 | MIT | ESLint `Linter` in a Web Worker |
 | globals | 17.14.0 | MIT | Browser globals for ESLint |

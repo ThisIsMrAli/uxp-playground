@@ -104,3 +104,72 @@ test('a local WebView renders in a sandbox and exchanges messages with the host 
   await expect(frame.locator('output')).toHaveText('hello from WebView');
   await expect.poll(() => webview.contentFrame().getByAltText('Dynamic logo').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(12);
 });
+
+test('a built WebView loads module chunks, styles and project data, and can switch sources', async ({ page }) => {
+  const frame = await importZip(page, {
+    'manifest.json': manifest({
+      requiredPermissions: { webview: { allowLocalRendering: 'yes', enableMessageBridge: 'localOnly' } }
+    }),
+    'index.html': '<main></main><button id="switch">Switch</button><output></output><script src="index.js"></script>',
+    'index.js': `document.querySelector('main').innerHTML = '<webview height="240px" width="100%" src="plugin:/ui/index.html"></webview>';
+      const view = document.querySelector('webview');
+      view.addEventListener('loadstop', ({ url }) => view.postMessage('host', url));
+      document.querySelector('#switch').onclick = () => { view.src = 'plugin:/ui/other.html'; view.postMessage('queued'); };
+      window.addEventListener('message', (event) => {
+        if (event.source === view) document.querySelector('output').textContent = event.origin + ' ' + event.data;
+      });`,
+    'ui/index.html': '<link rel="stylesheet" href="/assets/main.css"><link rel="modulepreload" href="/assets/chunk.js"><output id="result"></output><script type="module" src="/assets/main.js"></script>',
+    'ui/assets/main.css': '@import "./shared.css";',
+    'ui/assets/shared.css': '#result { color: rgb(0, 128, 0); }',
+    'ui/assets/main.js': `import { label } from './chunk.js';
+      window.addEventListener('message', (event) => {
+        if (event.source === window.uxpHost && event.origin === 'pg.preview-fidelity') window.uxpHost.postMessage(event.data);
+      });
+      const lazy = await import('./lazy.js');
+      const data = await fetch(new URL('../data.json', import.meta.url)).then((r) => r.json());
+      localStorage.setItem('label', data.name);
+      document.querySelector('#result').textContent = label + lazy.value + localStorage.getItem('label');`,
+    'ui/assets/chunk.js': 'export const label = "Modules";',
+    'ui/assets/lazy.js': 'export const value = " loaded ";',
+    'ui/data.json': '{"name":"project data"}',
+    'ui/other.html': `<p>Other view</p><script>
+      window.addEventListener('message', (event) => {
+        if (event.data === 'queued') window.uxpHost.postMessage(event.data);
+      });
+    </script>`
+  });
+  const node = frame.locator('webview');
+  await expect(node).toHaveCSS('height', '240px');
+  const webview = frame.frameLocator('iframe[title="Plugin webview"]');
+  await expect(webview.locator('#result')).toHaveText('Modules loaded project data');
+  await expect(webview.locator('#result')).toHaveCSS('color', 'rgb(0, 128, 0)');
+  await expect(frame.locator('output')).toHaveText('plugin:/ui/index.html host');
+  await frame.locator('#switch').click();
+  await expect(webview.getByText('Other view')).toBeVisible();
+  await expect(frame.locator('output')).toHaveText('plugin:/ui/other.html queued');
+});
+
+test('remote WebViews require a declared domain and stay sandboxed', async ({ page }) => {
+  await page.route('https://approved.example/**', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: '<h1>Hosted WebView</h1><a href="https://other.example/app">Leave allowed site</a><script>document.body.dataset.bridge = typeof window.uxpHost;</script>'
+  }));
+  let unexpectedRequest = false;
+  await page.route('https://other.example/**', (route) => {
+    unexpectedRequest = true;
+    return route.abort();
+  });
+  const frame = await importZip(page, {
+    'manifest.json': manifest({ requiredPermissions: { webview: { allow: 'yes', domains: ['https://approved.example'], enableMessageBridge: 'localAndRemote' } } }),
+    'index.html': '<webview id="allowed" src="https://approved.example/app"></webview><webview id="blocked" src="https://other.example/app"></webview><output></output><script src="index.js"></script>',
+    'index.js': `document.querySelector('#blocked').addEventListener('loaderror', (event) => document.querySelector('output').textContent = event.url);`
+  });
+  const wrapper = frame.locator('#allowed iframe');
+  const remote = wrapper.contentFrame().locator('iframe[title="Remote WebView"]');
+  await expect(remote).toHaveAttribute('sandbox', 'allow-scripts allow-forms');
+  await expect(remote.contentFrame().getByRole('heading', { name: 'Hosted WebView' })).toBeVisible();
+  await expect(remote.contentFrame().locator('body')).toHaveAttribute('data-bridge', 'undefined');
+  await expect(frame.locator('output')).toHaveText('https://other.example/app');
+  await remote.contentFrame().getByRole('link', { name: 'Leave allowed site' }).click();
+  expect(unexpectedRequest).toBe(false);
+});

@@ -1,3 +1,4 @@
+import { buildWebviews } from './webviewPreview';
 import { compileModule, isScript, type CompiledModule, usesReact } from './compile';
 import { parseManifest } from './manifest';
 import { HOSTS, hostInfo } from './hosts';
@@ -103,58 +104,6 @@ function inlineDocumentAssets(doc: Document, pathName: string, files: Record<str
   });
 }
 
-function localWebviewPages(files: Record<string, string>, entryHtml: string | null, manifest: any) {
-  const permissions = manifest?.requiredPermissions?.webview;
-  if (permissions?.allow !== 'yes' || permissions.allowLocalRendering !== 'yes') return {};
-  const allowMessages = ['localOnly', 'localAndRemote'].includes(permissions.enableMessageBridge);
-  const domains = Array.isArray(permissions.domains) ? permissions.domains.filter((domain: unknown) =>
-    typeof domain === 'string' && /^https?:\/\/[\w.*:-]+$/.test(domain)) : [];
-  const remote = domains.join(' ');
-  return Object.fromEntries(Object.entries(files).filter(([path]) => path !== entryHtml && /\.html?$/i.test(path)).map(([path, html]) => {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    inlineDocumentAssets(doc, path, files);
-    for (const script of doc.querySelectorAll('script[src]')) {
-      const src = resolveRelative(path, script.getAttribute('src') || '');
-      if (!src || !Object.hasOwn(files, src)) continue;
-      script.removeAttribute('src');
-      script.textContent = files[src].replace(/<\/script/gi, '<\\/script');
-    }
-    // A nested frame has its own JS realm. Restrict its network explicitly.
-    const policy = doc.createElement('meta');
-    policy.httpEquiv = 'Content-Security-Policy';
-    policy.content = `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${remote}; style-src 'unsafe-inline' ${remote}; img-src data: blob: ${remote}; font-src data: ${remote}; connect-src ${remote || "'none'"}; media-src data: blob: ${remote}`;
-    const base = path.slice(0, path.lastIndexOf('/') + 1);
-    const images = Object.fromEntries(Object.keys(files).filter((key) => key.startsWith(base)).flatMap((key) => {
-      const url = assetUrl(files, key);
-      return url && /^data:image\//.test(url) ? [[key.slice(base.length), url]] : [];
-    }));
-    const setup = doc.createElement('script');
-    setup.textContent = `
-      ${allowMessages ? "window.uxpHost = { postMessage: function (data) { parent.postMessage(data, '*'); } };" : ''}
-      (function (images) {
-        function rewrite(image) {
-          const value = image.getAttribute('src');
-          if (!value || /^(?:[a-z][a-z0-9+.-]*:|\\/\\/)/i.test(value)) return;
-          const path = new URL(value, 'https://plugin.invalid/').pathname.slice(1);
-          if (Object.hasOwn(images, path)) image.setAttribute('src', images[path]);
-        }
-        new MutationObserver((changes) => {
-          for (const change of changes) {
-            if (change.type === 'attributes' && change.target.matches('img')) rewrite(change.target);
-            for (const node of change.addedNodes) {
-              if (node.nodeType !== 1) continue;
-              if (node.matches('img')) rewrite(node);
-              node.querySelectorAll('img[src]').forEach(rewrite);
-            }
-          }
-        }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] });
-      })(${jsonForScript(images)});
-    `;
-    doc.head.prepend(policy, setup);
-    return [path, '<!doctype html>' + doc.documentElement.outerHTML];
-  }));
-}
-
 /** Turns the project into one srcdoc HTML string for the sandboxed preview iframe. */
 export function buildPreview(p: Project, assets: RuntimeAssets, scenario: PreviewScenario = 'sample'): PreviewBuild {
   const manifest = parseManifest(p.files['manifest.json']).value;
@@ -242,7 +191,7 @@ export function buildPreview(p: Project, assets: RuntimeAssets, scenario: Previe
     vendor: needsReact ? assets.vendor : null,
     psApi: assets.psApi ?? null,
     entryHtml,
-    webviews: localWebviewPages(p.files, entryHtml, manifest)
+    webviews: buildWebviews(p.files, entryHtml, manifest?.requiredPermissions?.webview)
   };
 
   const html = `<!DOCTYPE html>

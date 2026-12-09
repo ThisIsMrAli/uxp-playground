@@ -19,6 +19,7 @@
     "@eslint/css": "^2.0.1",
     "@eslint/json": "^2.1.1",
     "@html-eslint/parser": "^0.68.0",
+    "es-module-lexer": "2.3.2",
     "eslint-linter-browserify": "^10.15.0",
     "fflate": "^0.8.3",
     "globals": "^17.14.0",
