@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { existsSync } from 'node:fs';
@@ -16,9 +17,23 @@ const externalEntry = eslintDir
 const hasExternal = process.env.UXP_LINT_PROVIDER !== 'fallback' && !!externalEntry;
 const providerFile = hasExternal ? resolve(import.meta.dirname, 'src/lint/externalProvider.ts') : resolve(import.meta.dirname, 'src/lint/fallbackProvider.ts');
 
+let buildRevision = 'unavailable';
+try {
+  buildRevision = execFileSync('git', ['rev-parse', '--short=8', 'HEAD'], {
+    cwd: import.meta.dirname,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore']
+  }).trim();
+} catch {
+  // A source archive can be built without Git metadata.
+}
+
 export default defineConfig({
   base: './',
-  plugins: [react()],
+  plugins: [react(), {
+    name: 'playground-build-revision',
+    transformIndexHtml: () => [{ tag: 'meta', attrs: { name: 'uxp-playground-build', content: buildRevision }, injectTo: 'head' }]
+  }],
   resolve: {
     alias: {
       '@pg/uxp-lint-provider': providerFile,
@@ -28,7 +43,7 @@ export default defineConfig({
       ...(externalEntry ? { 'eslint-plugin-uxp-lint/browser': externalEntry } : {})
     }
   },
-  define: { __UXP_LINT_EXTERNAL__: JSON.stringify(hasExternal) },
+  define: { __UXP_LINT_EXTERNAL__: JSON.stringify(hasExternal), __UXP_PLAYGROUND_BUILD__: JSON.stringify(buildRevision) },
   worker: { format: 'es' },
   build: { target: 'es2022', chunkSizeWarningLimit: 6000, sourcemap: false },
   server: { port: 5310, strictPort: false },

@@ -52,6 +52,15 @@ test('loads the app with the hello template and an approximate preview', async (
   await shot(page, '01-hello-template.png');
 });
 
+test('shows the deployed build revision in the status bar and About', async ({ page }) => {
+  await fresh(page);
+  const revision = await page.locator('meta[name="uxp-playground-build"]').getAttribute('content');
+  expect(revision).toMatch(/^[0-9a-f]{8}$|^unavailable$/);
+  await expect(page.getByTitle('UXP Playground build revision')).toHaveText(`Build ${revision}`);
+  await page.getByRole('tab', { name: 'About' }).click();
+  await expect(page.locator('.about')).toContainText(`Playground build ${revision}`);
+});
+
 test('typing in the editor updates the live preview', async ({ page }) => {
   await fresh(page);
   await typeOver(page, 'index.html', 'Hello UXP', 'Hi from the editor');

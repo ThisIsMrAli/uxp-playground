@@ -1,3 +1,4 @@
+declare const __UXP_PLAYGROUND_BUILD__: string;
 declare const __UXP_LINT_EXTERNAL__: boolean;
 declare module '@pg/uxp-lint-provider' {
   import type { UxpLintProvider } from './lint/adapter';

@@ -1128,6 +1128,7 @@ export function App() {
       </button>
       <span className="sb-item">{ready ? (runtimeErrors ? `${runtimeErrors} runtime error${runtimeErrors > 1 ? 's' : ''}` : 'Preview ready') : 'Running…'}</span>
       <span className="spacer" />
+      <span className="sb-item hide-sm" title="UXP Playground build revision">Build {__UXP_PLAYGROUND_BUILD__}</span>
       <span className="sb-item hide-sm">{lintInfo ? `${lintInfo.plugin} ${lintInfo.pluginVersion}` : 'ESLint loading'}</span>
       <span className="sb-item hide-sm">
         {host.app || project.target.app} {host.minVersion ? '≥ ' + host.minVersion : ''}
@@ -1332,6 +1333,7 @@ function Shortcuts({ onClose }: { onClose: () => void }) {
 function About({ host }: { host: { app?: string; minVersion?: string } }) {
   return (
     <div className="about">
+      <p>Playground build <code>{__UXP_PLAYGROUND_BUILD__}</code></p>
       <p>
         The editor uses Adobe API declarations for Photoshop and Premiere Pro autocomplete. Your plugin's JavaScript runs in the browser, and the exported project can run in its Adobe app through UXP Developer Tool.
       </p>
