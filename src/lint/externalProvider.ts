@@ -31,6 +31,13 @@ export const provider: UxpLintProvider = {
     if (name === ruleId) return undefined;
     const rule = ((rules as any) || (uxpLint as any)?.rules || {})[name];
     const url = rule?.meta?.docs?.url;
-    return typeof url === 'string' ? url : undefined;
+    if (typeof url !== 'string') return undefined;
+    // The pinned browser bundle predates the move to first-party rule docs.
+    // Only migrate this rule's legacy URL; preserve any other provider-supplied link.
+    const legacy = `https://github.com/ThisIsMrAli/uxp-eslint/blob/main/docs/rules/${name}.md`;
+    if (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && url === legacy) {
+      return `https://uxplugins.com/open-source/uxp-eslint/rules/${name}`;
+    }
+    return url;
   }
 };

@@ -68,7 +68,7 @@ for (const [label, load] of providers) {
       const core = d.find((x) => x.ruleId === 'no-undef')!;
       expect(core.docsUrl).toBe('https://eslint.org/docs/latest/rules/no-undef');
       if (label === 'fallback') expect(modal.docsUrl ?? null).toBeNull();
-      else expect(modal.docsUrl).toBe('https://github.com/ThisIsMrAli/uxp-eslint/blob/main/docs/rules/photoshop-modal-scope.md');
+      else expect(modal.docsUrl).toBe('https://uxplugins.com/open-source/uxp-eslint/rules/photoshop-modal-scope');
     });
     if (label !== 'fallback') {
       it('passes the selected UXP version to the rules (settings.uxp.uxpVersion)', async () => {

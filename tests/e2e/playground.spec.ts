@@ -104,6 +104,10 @@ test('batchPlay template: modal scope, host calls and lint', async ({ page }) =>
   await page.getByTestId('tab-problems').click();
   await expect(page.getByTestId('panel-problems')).toContainText(/modal-scope/);
   await expect(page.getByTestId('lint-engine')).toContainText('ESLint');
+  if (process.env.UXP_LINT_PROVIDER !== 'fallback') {
+    await expect(page.getByTestId('panel-problems').getByRole('link', { name: 'uxp-lint/photoshop-modal-scope' }).first())
+      .toHaveAttribute('href', 'https://uxplugins.com/open-source/uxp-eslint/rules/photoshop-modal-scope');
+  }
   await shot(page, '05-batchplay-problems.png');
 });
 
